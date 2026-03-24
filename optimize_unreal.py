@@ -19,21 +19,26 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import stat
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-UPROJECT = next(PROJECT_ROOT.glob("*.uproject"), None)
-if not UPROJECT:
+_uproject = next(PROJECT_ROOT.glob("*.uproject"), None)
+if not _uproject:
     raise RuntimeError("No .uproject file found in this directory.")
+UPROJECT: Path = _uproject
 
 CONFIG_DIR = PROJECT_ROOT / "Config"
+GAMEPLAY_TAGS_INI = CONFIG_DIR / "DefaultGameplayTags.ini"
 VSCODE_DIR = PROJECT_ROOT / ".vscode"
 GIT_HOOKS_DIR = PROJECT_ROOT / ".git" / "hooks"
 RESTORE_ROOT = PROJECT_ROOT / "Automation" / "restore_points"
+LOGS_DIR = PROJECT_ROOT / "Saved" / "Logs"
+EDITOR_USER_SETTINGS_INI = PROJECT_ROOT / "Saved" / "Config" / "WindowsEditor" / "EditorPerProjectUserSettings.ini"
 
 # Safety: never disable these explicitly.
 PROTECTED_PLUGINS: Set[str] = {
@@ -111,7 +116,7 @@ def create_restore_point(dry_run: bool) -> Optional[Path]:
         if src.exists():
             dst = backup_dir / f"{src.name}.bak"
             shutil.copy2(src, dst)
-    print(f"✔ Restore point created: {backup_dir}")
+    print(f"[ok] Restore point created: {backup_dir}")
     return backup_dir
 
 
@@ -142,7 +147,7 @@ def parse_ini_sections(text: str) -> List[Tuple[str, List[str]]]:
 
 def apply_ini_updates(file_path: Path, updates: Dict[str, Dict[str, str]], dry_run: bool) -> None:
     if not file_path.exists():
-        print(f"⚠ Skipped missing file: {file_path}")
+        print(f"[warn] Skipped missing file: {file_path}")
         return
 
     original = file_path.read_text(encoding="utf-8", errors="ignore")
@@ -195,7 +200,7 @@ def apply_ini_updates(file_path: Path, updates: Dict[str, Dict[str, str]], dry_r
         changed = True
 
     if not changed:
-        print(f"✔ No INI changes needed: {file_path.name}")
+        print(f"[ok] No INI changes needed: {file_path.name}")
         return
 
     new_text = "".join("".join(lines) for _, lines in sections)
@@ -204,7 +209,99 @@ def apply_ini_updates(file_path: Path, updates: Dict[str, Dict[str, str]], dry_r
         return
 
     file_path.write_text(new_text, encoding="utf-8")
-    print(f"✔ Updated INI: {file_path.name}")
+    print(f"[ok] Updated INI: {file_path.name}")
+
+
+def sanitize_gameplay_tags_ini(dry_run: bool) -> None:
+    if not GAMEPLAY_TAGS_INI.exists():
+        print(f"[warn] Skipped missing file: {GAMEPLAY_TAGS_INI}")
+        return
+
+    text = GAMEPLAY_TAGS_INI.read_text(encoding="utf-8", errors="ignore")
+    lines = text.splitlines()
+
+    bad_line = "+GameplayTagTableList=None"
+    clear_line = "!GameplayTagTableList=ClearArray"
+    section_header = "[/Script/GameplayTags.GameplayTagsSettings]"
+
+    changed = False
+    inserted_clear = False
+
+    # Remove invalid entries and any duplicate clear lines, then add one canonical clear line.
+    cleaned_lines: List[str] = []
+    for ln in lines:
+        stripped = ln.strip()
+        if stripped == bad_line or stripped == clear_line:
+            changed = True
+            continue
+        cleaned_lines.append(ln)
+
+    insert_at = None
+    for idx, ln in enumerate(cleaned_lines):
+        if ln.strip() == section_header:
+            insert_at = idx + 1
+            break
+
+    if insert_at is not None:
+        cleaned_lines.insert(insert_at, clear_line)
+        inserted_clear = True
+        changed = True
+    else:
+        # Fallback if section header parsing changes unexpectedly.
+        cleaned_lines.insert(0, clear_line)
+        inserted_clear = True
+        changed = True
+
+    if not changed:
+        print("[ok] No GameplayTags cleanup needed")
+        return
+
+    new_text = "\n".join(cleaned_lines) + "\n"
+    if dry_run:
+        actions: List[str] = []
+        if bad_line in text:
+            actions.append("remove invalid GameplayTagTableList=None")
+        if inserted_clear:
+            actions.append("add !GameplayTagTableList=ClearArray")
+        print(f"[dry-run] Would {', '.join(actions)} in {GAMEPLAY_TAGS_INI.name}")
+        return
+
+    GAMEPLAY_TAGS_INI.write_text(new_text, encoding="utf-8")
+    print("[ok] Sanitized GameplayTagTableList entries in DefaultGameplayTags.ini")
+
+
+def sanitize_editor_user_settings(dry_run: bool) -> None:
+    if not EDITOR_USER_SETTINGS_INI.exists():
+        print(f"[info] Editor user settings not found (skip): {EDITOR_USER_SETTINGS_INI}")
+        return
+
+    text = EDITOR_USER_SETTINGS_INI.read_text(encoding="utf-8", errors="ignore")
+    lines = text.splitlines()
+
+    changed = False
+    cleaned: List[str] = []
+    for ln in lines:
+        stripped = ln.strip()
+        # Remove stale property-tree expansion state that references a removed array index.
+        if (
+            "GameplayTagTableList[1]" in stripped
+            and (stripped.startswith("GameplayTagsSettings=") or stripped.startswith("GameplayTagsList="))
+        ):
+            changed = True
+            continue
+        cleaned.append(ln)
+
+    if not changed:
+        print("[ok] No editor GameplayTags user-settings cleanup needed")
+        return
+
+    new_text = "\n".join(cleaned) + "\n"
+    if dry_run:
+        print(f"[dry-run] Would remove stale GameplayTags UI state in {EDITOR_USER_SETTINGS_INI.name}")
+        return
+
+    EDITOR_USER_SETTINGS_INI.write_text(new_text, encoding="utf-8")
+    print("[ok] Removed stale GameplayTags table-index state from editor user settings")
 
 
 def discover_engine_root() -> Optional[Path]:
@@ -268,7 +365,7 @@ def optimize_plugins(dry_run: bool) -> None:
     data = json.loads(UPROJECT.read_text(encoding="utf-8", errors="ignore"))
     plugins = data.get("Plugins", [])
     if not isinstance(plugins, list):
-        print("⚠ .uproject has no Plugins list; skipping plugin optimization")
+        print("[warn] .uproject has no Plugins list; skipping plugin optimization")
         return
 
     engine_root = discover_engine_root()
@@ -313,16 +410,16 @@ def optimize_plugins(dry_run: bool) -> None:
             print("[dry-run] Would disable plugins in .uproject:", sorted(disabled))
         else:
             UPROJECT.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-            print("✔ Disabled editor-only plugins in .uproject:", sorted(disabled))
+            print("[ok] Disabled editor-only plugins in .uproject:", sorted(disabled))
     else:
-        print("✔ No plugin state changes needed")
+        print("[ok] No plugin state changes needed")
 
     if skipped_runtime:
-        print("ℹ Kept runtime/non-editor plugins enabled:", sorted(set(skipped_runtime)))
+        print("[info] Kept runtime/non-editor plugins enabled:", sorted(set(skipped_runtime)))
     if skipped_protected:
-        print("ℹ Kept protected plugins enabled:", sorted(set(skipped_protected)))
+        print("[info] Kept protected plugins enabled:", sorted(set(skipped_protected)))
     if skipped_missing:
-        print("ℹ Candidates not found in engine index (no change):", sorted(set(skipped_missing)))
+        print("[info] Candidates not found in engine index (no change):", sorted(set(skipped_missing)))
 
 
 def install_vscode_files(dry_run: bool) -> None:
@@ -413,7 +510,7 @@ def install_vscode_files(dry_run: bool) -> None:
 
     settings_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
     tasks_path.write_text(json.dumps(existing_tasks, indent=2) + "\n", encoding="utf-8")
-    print("✔ Installed/updated VS Code settings and tasks")
+    print("[ok] Installed/updated VS Code settings and tasks")
 
 
 def install_git_hook(dry_run: bool) -> None:
@@ -443,13 +540,13 @@ exit 0
     hook_path.write_text(hook, encoding="utf-8")
     mode = hook_path.stat().st_mode
     hook_path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    print("✔ Installed git pre-commit hook")
+    print("[ok] Installed git pre-commit hook")
 
 
 def clear_ddc(skip_ddc: bool, dry_run: bool) -> None:
     ddc = PROJECT_ROOT / "DerivedDataCache"
     if skip_ddc:
-        print("ℹ Skipped DerivedDataCache clear (--skip-ddc)")
+        print("[info] Skipped DerivedDataCache clear (--skip-ddc)")
         return
 
     if dry_run:
@@ -459,14 +556,125 @@ def clear_ddc(skip_ddc: bool, dry_run: bool) -> None:
     if ddc.exists():
         shutil.rmtree(ddc)
     ddc.mkdir(parents=True, exist_ok=True)
-    print("✔ Cleared local DerivedDataCache")
-    print("✔ Shader cache will rebuild automatically on next launch")
+    print("[ok] Cleared local DerivedDataCache")
+    print("[ok] Shader cache will rebuild automatically on next launch")
+
+
+def _latest_unreal_log() -> Optional[Path]:
+    if not LOGS_DIR.exists():
+        return None
+    logs = [p for p in LOGS_DIR.glob("SVGLND*.log") if p.is_file()]
+    if not logs:
+        return None
+
+    # Prefer the file containing the most recent in-log timestamp, not filesystem mtime.
+    # Some workflows can touch old logs without representing a new startup session.
+    stamp_re = re.compile(r"\[(\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}):")
+    startup_markers = (
+        "Total Editor Startup Time",
+        "(Engine Initialization) Total time",
+    )
+
+    def latest_stamp(path: Path) -> datetime:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        stamps: List[datetime] = []
+        for match in stamp_re.finditer(text):
+            raw = match.group(1)
+            try:
+                stamps.append(datetime.strptime(raw, "%Y.%m.%d-%H.%M.%S"))
+            except ValueError:
+                continue
+        if stamps:
+            return max(stamps)
+        # Fallback to file timestamp for logs without bracketed lines.
+        return datetime.fromtimestamp(path.stat().st_mtime)
+
+    complete_logs: List[Path] = []
+    for path in logs:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if any(marker in text for marker in startup_markers):
+            complete_logs.append(path)
+
+    candidate_pool = complete_logs if complete_logs else logs
+    return max(candidate_pool, key=latest_stamp)
+
+
+def audit_latest_log() -> None:
+    latest = _latest_unreal_log()
+    if latest is None:
+        print("[warn] No Unreal logs found under Saved/Logs")
+        return
+
+    text = latest.read_text(encoding="utf-8", errors="ignore")
+    lines = text.splitlines()
+
+    print(f"[ok] Auditing latest log: {latest}")
+
+    editor_match = re.search(r"Total Editor Startup Time, took\s+([0-9.]+)", text)
+    engine_match = re.search(r"\(Engine Initialization\) Total time:\s+([0-9.]+)\s+seconds", text)
+    if editor_match:
+        print(f"[info] Total Editor Startup Time: {editor_match.group(1)}s")
+    if engine_match:
+        print(f"[info] Engine Initialization Time: {engine_match.group(1)}s")
+    if not editor_match and not engine_match:
+        print("[warn] Startup timing markers not found in latest log")
+
+    protected_to_check = ["AIAssistant", "MetaHumanCharacter", "MetaHumanCoreTech"]
+    for name in protected_to_check:
+        marker = f"LogPluginManager: Mounting Engine plugin {name}"
+        found = any(marker in line for line in lines)
+        if found:
+            print(f"[ok] Protected plugin mounted: {name}")
+        else:
+            print(f"[warn] Protected plugin mount line not found: {name}")
+
+    benign_patterns = [
+        re.compile(r"Failed to load 'aqProf\\.dll'", re.IGNORECASE),
+        re.compile(r"Failed to load 'VtuneApi\\.dll'", re.IGNORECASE),
+        re.compile(r"Failed to load 'VtuneApi32e\\.dll'", re.IGNORECASE),
+        re.compile(r"Failed to load 'WinPixGpuCapturer\\.dll'", re.IGNORECASE),
+        re.compile(r"Failed to load 'Wintab32\\.dll'", re.IGNORECASE),
+        re.compile(r"LogWindows: File '.*\\.dll' does not exist", re.IGNORECASE),
+    ]
+    actionable_patterns = [
+        re.compile(r"LogUObjectGlobals: Warning: Failed to find object", re.IGNORECASE),
+        re.compile(r"LogLinker: Warning: Unable to load", re.IGNORECASE),
+        re.compile(r"LogPluginManager: Error", re.IGNORECASE),
+        re.compile(r"LogModuleManager:.*(Warning|Error)", re.IGNORECASE),
+        re.compile(r"Incompatible", re.IGNORECASE),
+    ]
+
+    benign_hits: List[str] = []
+    actionable_hits: List[str] = []
+
+    for line in lines:
+        if any(p.search(line) for p in benign_patterns):
+            benign_hits.append(line)
+        elif any(p.search(line) for p in actionable_patterns):
+            actionable_hits.append(line)
+
+    if benign_hits:
+        print(f"[info] Benign environment warnings: {len(benign_hits)}")
+
+    if actionable_hits:
+        print(f"[warn] Actionable warning/error candidates: {len(actionable_hits)}")
+        for line in actionable_hits[:10]:
+            print(f"[warn] {line}")
+
+        if any("Orion_Proto_Retarget" in line for line in actionable_hits):
+            print(
+                "[info] Orion_Proto_Retarget warning is usually a stale content reference. "
+                "Open the referencing asset/map and replace/remove deprecated 'Rig' class references."
+            )
+    else:
+        print("[ok] No actionable warning/error candidates detected")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Safe Unreal startup optimization suite")
     parser.add_argument("--dry-run", action="store_true", help="Show actions without writing changes")
     parser.add_argument("--skip-ddc", action="store_true", help="Do not clear DerivedDataCache")
+    parser.add_argument("--skip-audit", action="store_true", help="Do not audit latest Unreal log")
     args = parser.parse_args()
 
     print("================ UNREAL OPTIMIZATION SUITE ================")
@@ -476,10 +684,17 @@ def main() -> None:
     create_restore_point(dry_run=args.dry_run)
     apply_ini_updates(CONFIG_DIR / "DefaultEngine.ini", ENGINE_UPDATES, dry_run=args.dry_run)
     apply_ini_updates(CONFIG_DIR / "DefaultGame.ini", GAME_UPDATES, dry_run=args.dry_run)
+    sanitize_gameplay_tags_ini(dry_run=args.dry_run)
+    sanitize_editor_user_settings(dry_run=args.dry_run)
     optimize_plugins(dry_run=args.dry_run)
     install_vscode_files(dry_run=args.dry_run)
     install_git_hook(dry_run=args.dry_run)
     clear_ddc(skip_ddc=args.skip_ddc, dry_run=args.dry_run)
+    if not args.skip_audit:
+        if args.dry_run:
+            print("[dry-run] Would audit latest Unreal log under Saved/Logs")
+        else:
+            audit_latest_log()
 
     print("================ OPTIMIZATION COMPLETE ====================")
 
