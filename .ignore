@@ -4,6 +4,7 @@
 /.vs
 /.vscode
 /AI
+/Automation
 /Content
 /DerivedDataCache
 /Design Document
@@ -12,5 +13,6 @@
 /Intermediate
 /runbooks
 /Saved
+/scripts
 /Tools
 /Utilities

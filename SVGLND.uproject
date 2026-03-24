@@ -21,7 +21,7 @@
 		},
 		{
 			"Name": "ModelingToolsEditorMode",
-			"Enabled": true
+			"Enabled": false
 		},
 		{
 			"Name": "AnimationWarping",
@@ -69,11 +69,11 @@
 		},
 		{
 			"Name": "CodeView",
-			"Enabled": true
+			"Enabled": false
 		},
 		{
 			"Name": "CodeEditor",
-			"Enabled": true
+			"Enabled": false
 		},
 		{
 			"Name": "BlueprintFileUtils",
@@ -193,11 +193,11 @@
 		},
 		{
 			"Name": "WidgetEditorToolPalette",
-			"Enabled": true
+			"Enabled": false
 		},
 		{
 			"Name": "ActorPalette",
-			"Enabled": true
+			"Enabled": false
 		},
 		{
 			"Name": "SlateScripting",
@@ -209,7 +209,7 @@
 		},
 		{
 			"Name": "AlembicHairImporter",
-			"Enabled": true
+			"Enabled": false
 		}
 	],
 	"EpicSampleNameHash": "1673045636"
