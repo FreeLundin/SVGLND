@@ -1,0 +1,16 @@
+/.azure
+/.git
+/.github
+/.vs
+/.vscode
+/AI
+/Content
+/DerivedDataCache
+/Design Document
+/Documentation
+/infra
+/Intermediate
+/runbooks
+/Saved
+/Tools
+/Utilities

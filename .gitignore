@@ -1,0 +1,64 @@
+# Unreal Engine generated files and folders
+DerivedDataCache/
+Intermediate/
+Saved/
+Binaries/
+.vscode/
+.vs/
+*.opensdf
+*.sdf
+*.suo
+*.user
+*.userprefs
+*.idea/
+*.xcodeproj
+*.xcworkspace
+*.xcuserstate
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+
+# Mac specific
+.DS_Store
+
+# Windows thumbnail cache
+Thumbs.db
+
+# Build results
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
+
+# Auto-generated project files
+*.VC.db
+*.VC.opendb
+
+# Ignore logs
+Logs/
+
+# Ignore any personal or local settings
+*.local
+
+# Ignore package restore data (caused earlier indexing error)
+Saved/Autosaves/PackageRestoreData.json
+
+# Game Content - managed separately
+Content/
+
+# Python cache and virtual environments
+__pycache__/
+*.pyc
+venv/
+.env
+
+# Local SQLite databases
+AI/mcp/*.db
+
+# Prevent checked-in UHT-generated headers
+*.generated.h
+
+# Ignore audit logs from automated checklist runs
+Automation/audits/
