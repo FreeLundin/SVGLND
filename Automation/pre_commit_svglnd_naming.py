@@ -1,28 +1,38 @@
-"""
-Pre-commit naming enforcement.
-Fails if new symbols/assets lack SVGLND_ prefix.
-"""
+"""Pre-commit naming enforcement for legacy project identifiers."""
 
-import sys, subprocess, re
+import re
+import subprocess
+import sys
+
 
 BAD = []
-pattern = re.compile(r'\b(SVGLND_[A-Za-z0-9_]*)\b')
+pattern = re.compile(r"\b(Adventure[A-Za-z0-9_]*)\b")
+EXEMPT_PATHS = {"Automation/pre_commit_svglnd_naming.py"}
 
 diff = subprocess.check_output(
-    ["git", "diff", "--cached", "--name-only"],
-    text=True
+    ["git", "diff", "--cached", "--diff-filter=AMR", "--name-only"],
+    text=True,
 ).splitlines()
 
-for f in diff:
-    if f.endswith((".h", ".cpp", ".py", ".md")):
-        content = subprocess.check_output(["git", "show", f":{f}"], text=True, errors="ignore")
-        for m in pattern.findall(content):
-            BAD.append(f"{f}: {m}")
+for path in diff:
+    if path in EXEMPT_PATHS:
+        continue
+
+    if not path.endswith((".h", ".cpp", ".py", ".md")):
+        continue
+
+    content = subprocess.check_output(
+        ["git", "show", f":{path}"],
+        text=True,
+        errors="ignore",
+    )
+    for match in pattern.findall(content):
+        BAD.append(f"{path}: {match}")
 
 if BAD:
     print("SVGLND naming violation:")
-    for b in BAD:
-        print(" -", b)
+    for violation in BAD:
+        print(" -", violation)
     sys.exit(1)
 
-print("✅ SVGLND naming check passed")
+print("SVGLND naming check passed")
